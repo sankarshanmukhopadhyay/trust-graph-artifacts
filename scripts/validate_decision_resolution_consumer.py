@@ -2,10 +2,10 @@
 """TGA implementation-owned decision-resolution consumer; TSMM owns semantics."""
 import copy
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 from jsonschema import Draft7Validator, FormatChecker
-from decision_resolution_chronology import chronology_valid
 
 ROOT=Path(__file__).resolve().parents[1]
 # Fail closed if optional JSON Schema format dependencies are unavailable.
@@ -21,8 +21,13 @@ def _check_pin(path, expected):
 _SCHEMA = json.loads(_check_pin(
     ROOT/"validation/tsms/tis/decision-resolution-evidence.schema.json",
     "f17b385f920221325bb7e6ebd1b233cea7cc6c87977ebb4479aec52705b929d6"))
-_check_pin(ROOT/"scripts/decision_resolution_chronology.py",
-           "2c72c454fa46e7f583e42f473a06aa3e3db1df50ed14884652634bd0dc40e06d")
+_chronology_path = ROOT/"scripts/decision_resolution_chronology.py"
+_check_pin(_chronology_path, "2c72c454fa46e7f583e42f473a06aa3e3db1df50ed14884652634bd0dc40e06d")
+# Resolve the verified adjacent artifact, not an ambient sys.path module.
+_spec = importlib.util.spec_from_file_location("_tis_decision_resolution_chronology", _chronology_path)
+_chronology = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_chronology)
+chronology_valid = _chronology.chronology_valid
 Draft7Validator.check_schema(_SCHEMA)
 _VALIDATOR = Draft7Validator(_SCHEMA, format_checker=_FORMATS)
 ADMISSIBLE={"authority_change","evidence_change","policy_change","lifecycle_change","correction"}
