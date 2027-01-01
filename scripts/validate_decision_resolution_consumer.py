@@ -1,16 +1,36 @@
 #!/usr/bin/env python3
 """TGA implementation-owned decision-resolution consumer; TSMM owns semantics."""
 import copy
+import hashlib
 import json
 from pathlib import Path
+from jsonschema import Draft7Validator, FormatChecker
+from decision_resolution_chronology import chronology_valid
 
 ROOT=Path(__file__).resolve().parents[1]
+# Fail closed if optional JSON Schema format dependencies are unavailable.
+_FORMATS = FormatChecker()
+if not {"date-time", "uri"} <= _FORMATS.checkers.keys():
+    raise RuntimeError("Install jsonschema[format] for decision-resolution validation")
+def _check_pin(path, expected):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise RuntimeError(f"Decision-resolution input pin mismatch: {path.name}")
+    return data
+
+_SCHEMA = json.loads(_check_pin(
+    ROOT/"validation/tsms/tis/decision-resolution-evidence.schema.json",
+    "f17b385f920221325bb7e6ebd1b233cea7cc6c87977ebb4479aec52705b929d6"))
+_check_pin(ROOT/"scripts/decision_resolution_chronology.py",
+           "2c72c454fa46e7f583e42f473a06aa3e3db1df50ed14884652634bd0dc40e06d")
+Draft7Validator.check_schema(_SCHEMA)
+_VALIDATOR = Draft7Validator(_SCHEMA, format_checker=_FORMATS)
 ADMISSIBLE={"authority_change","evidence_change","policy_change","lifecycle_change","correction"}
 DIMENSION={"authority_change":"authority","evidence_change":"evidence","policy_change":"policy","lifecycle_change":"lifecycle","correction":"proposition"}
 
 def consume(record):
     """Classify evidence; this is NOT authority verification or effect authorization."""
-    if not isinstance(record,dict): return "indeterminate"
+    if not _VALIDATOR.is_valid(record) or not chronology_valid(record): return "indeterminate"
     c=record.get("condition"); b=record.get("transition_basis"); p=record.get("provenance")
     if not all(isinstance(x,dict) for x in (c,b,p)): return "indeterminate"
     if p.get("semantic_profile")!="TSMM decision-resolution semantics" or not p.get("producer"): return "indeterminate"
@@ -46,13 +66,28 @@ def falsify(resolved,unresolved):
         (resolved,("condition","resolved_at"),None),
         (unresolved,("condition","state"),"resolved"),
         (unresolved,("transition_basis","primary_category"),"evidence_change"),
-        (unresolved,("transition_basis","authority_changed"),True)]
+        (unresolved,("transition_basis","authority_changed"),True),
+        (resolved,("transition_basis","evidence_refs"),["not a URI"]),
+        (resolved,("override_authority",),True),
+        (resolved,("condition","proposition"),"short"),
+        (resolved,("condition","resolved_at"),"2026-09-27T00:00:00Z"),
+        (resolved,("observed_at",),"2026-09-27T00:00:00Z"),
+        (resolved,("condition","resolved_at"),"2026-02-30T00:00:00Z"),
+        (resolved,("transition_basis","changed_dimensions"),[{}]),
+        (resolved,("transition_basis","rationale"),False),
+        (unresolved,("condition","resolved_at"),"2026-09-28T02:00:00Z")]
     for idx,(base,path,value) in enumerate(mutations):
         record=copy.deepcopy(base); target=record
         for key in path[:-1]: target=target[key]
         target[path[-1]]=value
-        if consume(record)=="resolved": raise AssertionError(f"false resolution: {idx}")
-    print(f"Decision-resolution consumer: 2 canonical, {len(mutations)} false-success mutations PASS")
+        if consume(record)!="indeterminate": raise AssertionError(f"invalid classification: {idx}")
+    for base, field in [(resolved,"condition"),(resolved,"observed_at"),(resolved,"provenance")]:
+        record=copy.deepcopy(base); del record[field]
+        assert consume(record)=="indeterminate"
+    for stamp in ["2026-09-28T01:55:00Z","2026-09-28T03:55:00+02:00"]:
+        record=copy.deepcopy(resolved); record["condition"]["resolved_at"]=stamp
+        assert consume(record)=="resolved"
+    print(f"Decision-resolution consumer: 2 canonical, {len(mutations)} mutations + 3 missing-field + 2 offset/equality cases PASS")
 
 if __name__=="__main__":
     fixture=json.loads((ROOT/"validation/tsms/decision-resolution-consumer.json").read_text())
