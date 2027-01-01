@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install validation dependencies
-        run: python -m pip install jsonschema pyyaml
+        run: python -m pip install "jsonschema[format]" pyyaml
       - name: Validate repository before publication
         run: make validate
       - uses: actions/configure-pages@v5

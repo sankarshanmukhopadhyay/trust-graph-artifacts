@@ -1,2 +1,2 @@
-jsonschema>=4.22.0
+jsonschema[format]>=4.22.0
 PyYAML>=6.0.1
